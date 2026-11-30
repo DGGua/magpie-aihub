@@ -1,6 +1,6 @@
 # 架构
 
-magpie-aihub 是 Magpie 的消费端供应商插件：用用户自己的 AIHub 分组 Key 发送模型请求，在倍率、目录状态和进程内延迟记录范围内选组。供应商 ID 为 `aihub-auto`，远端固定 `https://aihub.top`。v0.3.1 预发布实现覆盖 openai / deepseek / zhipu / kimi / grok / gemini 六平台，仅同平台同模型 failover。
+magpie-aihub 是 Magpie 的消费端供应商插件：用用户自己的 AIHub 分组 Key 发送模型请求，在倍率、目录状态和进程内延迟记录范围内选组。供应商 ID 为 `aihub-auto`，远端固定 `https://aihub.top`。平台列表默认覆盖 openai / deepseek / zhipu / kimi / grok / gemini，并可通过 autoPlatforms 自动发现上游新平台（包括 Anthropic/Claude 与 antigravity），仅同平台同模型 failover。
 
 本文以代码阅读、local mock 与 Edge 合成代理为依据；真实生产联调、真实 AIHub 账号与计费推理尚未验证。外部平台接口只按公开文档/公开代码核对，不代表六平台均已实测。独立 MIT 实现，不复制许可不明代码。
 
@@ -10,9 +10,9 @@ magpie-aihub 是 Magpie 的消费端供应商插件：用用户自己的 AIHub �
 | --- | --- |
 | [入口](../index.mjs) | 注册 config、auth、provider.models、chat.headers 钩子并启动页面服务；按认证包 instanceId 缓存 Account / Router，最多 32 实例；重新登录时退掉旧实例；同一身份的 Key 交给新实例沿用，换账户不沿用 |
 | [配置](../src/config.mjs) | 校验非敏感 options、平台与协议；解析手工 Key JSON；生成宿主模型配置 |
-| [平台](../src/platforms.mjs) | 六平台标识、`platform::model` 命名空间、模型描述与协议/SDK/API base 映射 |
+| [平台](../src/platforms.mjs) | 平台标识与格式校验、`platform::model` 命名空间、模型描述与协议/SDK/API base 映射 |
 | [账户](../src/account.mjs) | 读取目录、刷新登录令牌、发现模型、恢复或创建专用 Key；受 maxKeysPerAccount 与 minBalance 约束，记录内存级 Key 事件；变化经 Magpie client.auth.set 保存 |
-| [API 适配](../src/api.mjs) | 固定 AIHub origin 的 GET / POST；15 秒超时、拒绝重定向；六平台目录与指标归一化 |
+| [API 适配](../src/api.mjs) | 固定 AIHub origin 的 GET / POST；15 秒超时、拒绝重定向；上游目录与指标归一化 |
 | [Gemini 协议](../src/gemini.mjs) | 把 Responses / Chat 请求翻译成 generateContent，并把候选文本译回调用方协议（含 SSE 增量） |
 | [代理](../src/proxy.mjs) | 从 `MAGPIE_*_PROXY` / `HTTP(S)_PROXY` 取代理地址，按 `NO_PROXY` 决定直连；API 与路由的 fetch 显式携带 |
 | [路由](../src/router.mjs) | 请求校验、同平台同模型筛组、会话亲和、有限重试、流转交；内存保存亲和/冷却/延迟/锁/最近结果 |
@@ -43,7 +43,7 @@ magpie-aihub 是 Magpie 的消费端供应商插件：用用户自己的 AIHub �
 
 服务只监听 127.0.0.1，仅接受 GET/HEAD，要求精确 Host、Origin 缺省或 `null`、无请求体；`/snapshot` 还需要服务注入到页面 `<meta>` 的进程级令牌（`x-aihub-service-token`），响应带 `Access-Control-Allow-Origin: null`，因此沙箱页面可读而其他站点/第三方框架不可读。捷径：服务在 web 代理下被沙箱化，无法保证同源。
 
-账户模式的快照还带余额卡：`/api/v1/auth/me` 的可用/冻结余额与充值总额、`/api/v1/usage/stats` 的累计请求与消耗、`/api/v1/user/platform-quotas` 的六平台日/月限额与用量，按 60 秒缓存读取；读取失败时沿用最多 10 分钟的旧快照，否则显示 `billing_unavailable` / `billing_access_denied` / `billing_sign_in_required` / `billing_session_expired`。余额只用于展示与 `minBalance` 建 Key 门限，不参与路由排序；`/api/v1/keys` 返回明文 Key，插件只在恢复本实例创建的 Key 时读取该列表，不做批量导出、不记录明文。同一份读数还经 [用量卡片](../src/usage.mjs) 交给 Magpie 的 `auth.usage`，宿主「用量 → 概览」因此有本账户的卡片：余额、今日/本周/本月预算（平台公布限额之和），没有 AIHub 会话的导入 Key 模式只报插件自己的请求数与花费。
+账户模式的快照还带余额卡：`/api/v1/auth/me` 的可用/冻结余额与充值总额、`/api/v1/usage/stats` 的累计请求与消耗、`/api/v1/user/platform-quotas` 的平台日/月限额与用量，按 60 秒缓存读取；读取失败时沿用最多 10 分钟的旧快照，否则显示 `billing_unavailable` / `billing_access_denied` / `billing_sign_in_required` / `billing_session_expired`。余额只用于展示与 `minBalance` 建 Key 门限，不参与路由排序；`/api/v1/keys` 返回明文 Key，插件只在恢复本实例创建的 Key 时读取该列表，不做批量导出、不记录明文。同一份读数还经 [用量卡片](../src/usage.mjs) 交给 Magpie 的 `auth.usage`，宿主「用量 → 概览」因此有本账户的卡片：余额、今日/本周/本月预算（平台公布限额之和），没有 AIHub 会话的导入 Key 模式只报插件自己的请求数与花费。
 
 快照经过字段白名单、数量/大小限制和脱敏，不返回原始 auth、请求 body、session ID 或管理响应。最近路由最多 100 条，仅进程内存；缺失/未就绪指标为 null，不能当成零或健康证据。
 

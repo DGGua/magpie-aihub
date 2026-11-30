@@ -1,5 +1,15 @@
 # 测试覆盖与验收记录
 
+## v0.9.6 平台自动发现
+
+2026-11-30，本地 Windows / Node 24 对本版执行 `node --test`：330 项通过，失败、取消、跳过均为 0；`npm run check` exit 0；`npm pack --dry-run` 为 30 个预期文件、版本 0.9.6。新增覆盖：
+
+- `test/platforms.test.mjs`：`anthropic` / `claude` 固定映射到 Anthropic Messages 与 `@ai-sdk/anthropic`；`antigravity` 的 Claude 模型走 Anthropic、Gemini 模型走原生 Gemini；未知平台按模型前缀推断；`autoPlatforms` 关闭时不启用目录外平台。
+- `test/discovery.test.mjs`：分组目录出现 `platform: 'anthropic'` 时不再被丢弃，模型以 `anthropic::MODEL_ID` 暴露；`autoPlatforms: false` 时保持原有六平台过滤。
+- `test/platforms.test.mjs` 原有 Gemini Responses/原生 Gemini、同平台同模型 failover 与模型命名空间校验继续通过。
+
+**未端到端验证**：尚未在真实 Magpie 宿主里用真实 AIHub Anthropic/Claude 分组发起 `/v1/messages` 请求；宿主 `@ai-sdk/anthropic` 的鉴权与转发链路只按 v0.1.4840 公开源码核对，真实计费推理仍需单独验收。`README` 已说明 `anthropic::` / `claude::` 模型写法。
+
 ## v0.9.5 账户会话过期恢复
 
 2026-11-27，本地 Windows / Node 24 对本版执行 `node --test`：324 项通过，失败、取消、跳过均为 0；`npm run check` exit 0；`npm pack --dry-run` 为 30 个预期文件、版本 0.9.5。新增/改动测试：

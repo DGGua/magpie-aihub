@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLATFORMS, modelDescriptor, publicModelId } from '../src/platforms.mjs';
+import { PLATFORMS, modelDescriptor, protocolNpm, publicModelId } from '../src/platforms.mjs';
 import { configModels, manualBundle, ORIGIN, settings } from '../src/config.mjs';
 import { Router } from '../src/router.mjs';
 import { Account } from '../src/account.mjs';
@@ -201,4 +201,54 @@ test('a one-colon namespace and a bare id resolve to the same platform/model pai
   assert.deepEqual([modelDescriptor('deepseek:deepseek-flash').platform, modelDescriptor('deepseek:deepseek-flash').modelId], ['deepseek', 'deepseek-flash']);
   assert.equal(modelDescriptor('gpt-5.6').platform, 'openai');
   assert.equal(modelDescriptor('gpt-5.6:beta').modelId, 'gpt-5.6:beta', 'a colon that is not a platform stays in the id');
+});
+
+test('an Anthropic platform and an upstream platform added later need no plugin release', () => {
+  const anthropic = modelDescriptor('anthropic::claude-sonnet-4-5');
+  assert.deepEqual([anthropic.platform, anthropic.modelId, anthropic.api], ['anthropic', 'claude-sonnet-4-5', 'anthropic']);
+  assert.deepEqual(modelDescriptor('newlab::claude-opus-4-6').api, 'anthropic');
+  assert.deepEqual(modelDescriptor('newlab::gpt-5.6').api, 'responses');
+  assert.throws(() => modelDescriptor({ id: 'claude-opus-4-6', platform: 'anthropic', api: 'chat' }), /Unsupported platform protocol/);
+  assert.throws(() => modelDescriptor({ id: 'claude-opus-4-6', platform: 'anthropic', api: 'responses' }), /Unsupported platform protocol/);
+  const options = settings({ platforms: ['openai', 'anthropic', 'newlab'], models: [{ id: 'claude-sonnet-4-5', platform: 'anthropic' }] });
+  assert.deepEqual(options.platforms, ['openai', 'anthropic', 'newlab']);
+  assert.equal(options.autoPlatforms, true);
+  const config = configModels(options);
+  assert.deepEqual(config['anthropic::claude-sonnet-4-5'].provider, { npm: '@ai-sdk/anthropic', api: `${ORIGIN}/v1` });
+  assert.equal(config['anthropic::claude-sonnet-4-5'].id, 'claude-sonnet-4-5');
+});
+
+test('Antigravity keeps Gemini models on the native protocol and Claude models on Anthropic', () => {
+  assert.equal(modelDescriptor({ id: 'gemini-3-pro', platform: 'antigravity' }).api, 'gemini');
+  assert.equal(modelDescriptor({ id: 'claude-sonnet-4-5', platform: 'antigravity' }).api, 'anthropic');
+  assert.equal(protocolNpm('anthropic'), '@ai-sdk/anthropic');
+});
+
+test('Anthropic Messages reaches the group with x-api-key and a bare model id', async () => {
+  const rows = [candidate('anthropic', 1, { models: ['claude-sonnet-4-5'] })];
+  const answer = { id: 'msg_1', type: 'message', role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 12, output_tokens: 4 } };
+  const f = fixture(rows, {}, () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }));
+  const response = await f.router.fetch(post('/v1/messages', {
+    model: 'anthropic::claude-sonnet-4-5', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }],
+  }, { 'anthropic-version': '2023-06-01', 'anthropic-beta': 'tools-2024' }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), answer);
+  assert.deepEqual(f.prepared.map(c => [c.platform, c.groupId]), [['anthropic', 1]]);
+  const call = f.calls[0];
+  const headers = new Headers(call.init.headers);
+  assert.equal(headers.get('x-api-key'), 'local-key-1');
+  assert.equal(headers.get('authorization'), null);
+  assert.equal(headers.get('anthropic-version'), '2023-06-01');
+  assert.equal(headers.get('anthropic-beta'), 'tools-2024');
+  const sent = JSON.parse(String(call.init.body));
+  assert.equal(sent.model, 'claude-sonnet-4-5');
+  assert.deepEqual(sent.messages, [{ role: 'user', content: 'hi' }]);
+});
+
+test('a Messages request without a platform hint defaults to Anthropic instead of OpenAI', async () => {
+  const rows = [candidate('anthropic', 1, { models: ['claude-sonnet-4-5'] })];
+  const f = fixture(rows, {}, () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+  const response = await f.router.fetch(post('/v1/messages', { model: 'claude-sonnet-4-5', max_tokens: 8, messages: [] }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(f.prepared.map(c => c.platform), ['anthropic']);
 });

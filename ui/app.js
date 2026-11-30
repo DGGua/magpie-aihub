@@ -3,7 +3,12 @@
 
   const PROVIDER = 'aihub-auto';
   const platforms = ['openai', 'deepseek', 'zhipu', 'kimi', 'grok', 'gemini'];
-  const platformLabel = { openai: 'OpenAI', deepseek: 'DeepSeek', zhipu: '智谱', kimi: 'Kimi', grok: 'Grok', gemini: 'Gemini' };
+  const platformLabel = {
+    openai: 'OpenAI', deepseek: 'DeepSeek', zhipu: '智谱', kimi: 'Kimi', grok: 'Grok', gemini: 'Gemini',
+    anthropic: 'Anthropic', claude: 'Claude', antigravity: 'Antigravity', minimax: 'MiniMax', 'opencode-go': 'OpenCode Go',
+    typesafe: 'TypeSafe', commandcode: 'Command Code', cline: 'Cline',
+  };
+  const validPlatformId = value => typeof value === 'string' && /^[a-z][a-z0-9._-]{0,31}$/.test(value) && value !== 'unknown' && value !== 'default';
   const catalogueLabels = {
     session_expired: '登录已失效，请重新登录', account_sign_in_required: '账户登录态缺失',
     catalogue_access_denied: '目录无权限', catalogue_unavailable: '目录读取失败',
@@ -25,6 +30,7 @@
     endpoints: [{ url: 'https://aihub.top', label: '默认' }], endpointMode: 'failover', endpointCooldownMs: 60000,
     spread: 'off', spreadBand: 1.1, maxInflightPerGroup: 0,
     platforms: [...platforms],
+    autoPlatforms: true,
   };
   // Preserve only recognized, valid nonsecret settings from the latest options.
   const advancedRanges = {
@@ -40,7 +46,7 @@
     const parts = row?.id?.split('::') ?? [];
     const platform = row?.platform ?? (parts.length === 2 ? parts[0] : 'openai');
     const modelId = parts.length === 2 ? parts[1] : parts[0];
-    if (parts.length > 2 || !platforms.includes(platform) || (parts.length === 2 && platform !== parts[0]) || !/^[\w./:@+-]{1,160}$/.test(modelId ?? '')) throw new Error('模型 ID 或平台前缀无效。');
+    if (parts.length > 2 || !validPlatformId(platform) || (parts.length === 2 && platform !== parts[0]) || !/^[\w./:@+-]{1,160}$/.test(modelId ?? '')) throw new Error('模型 ID 或平台前缀无效。');
     return { id: platform === 'openai' ? modelId : `${platform}::${modelId}`, platform };
   }
 
@@ -120,7 +126,7 @@
       if (at === -1) throw new Error(`无法识别的倍率上限：${item}`);
       const platform = item.slice(0, at).trim().toLowerCase();
       const cap = Number(item.slice(at + 1).trim());
-      if (!platforms.includes(platform)) throw new Error(`未知平台：${platform}`);
+      if (!validPlatformId(platform)) throw new Error(`未知平台：${platform}`);
       if (!Number.isFinite(cap) || cap < 0 || cap > 100) throw new Error(`倍率上限超出 0–100：${item}`);
       caps[platform] = cap;
     }
@@ -133,7 +139,7 @@
     if (typeof raw.maxMultiplier === 'number' && Number.isFinite(raw.maxMultiplier) && raw.maxMultiplier >= 0 && raw.maxMultiplier <= 100) result.maxMultiplier = raw.maxMultiplier;
     if (raw.platformCaps && typeof raw.platformCaps === 'object' && !Array.isArray(raw.platformCaps))
       result.platformCaps = Object.fromEntries(Object.entries(raw.platformCaps)
-        .filter(([platform, cap]) => platforms.includes(platform) && typeof cap === 'number' && Number.isFinite(cap) && cap >= 0 && cap <= 100));
+        .filter(([platform, cap]) => validPlatformId(platform) && typeof cap === 'number' && Number.isFinite(cap) && cap >= 0 && cap <= 100));
     if (validInteger(raw.maxAttempts, 1, 5)) result.maxAttempts = raw.maxAttempts;
     if (validInteger(raw.poolSize, 1, 32)) result.poolSize = raw.poolSize;
     if (typeof raw.minBalance === 'number' && Number.isFinite(raw.minBalance) && raw.minBalance >= 0 && raw.minBalance <= 100000) result.minBalance = raw.minBalance;
@@ -149,7 +155,8 @@
     for (const key of ['requirePassed', 'autoCreateKeys', 'bareModelIds']) if (typeof raw[key] === 'boolean') result[key] = raw[key];
     if (['responses', 'chat'].includes(raw.defaultApi)) result.defaultApi = raw.defaultApi;
     for (const [key, [min, max]] of Object.entries(advancedRanges)) if (validInteger(raw[key], min, max)) result[key] = raw[key];
-    if (Array.isArray(raw.platforms) && raw.platforms.length && raw.platforms.every(id => platforms.includes(id))) result.platforms = [...new Set(raw.platforms)];
+    if (Array.isArray(raw.platforms) && raw.platforms.length && raw.platforms.every(validPlatformId)) result.platforms = [...new Set(raw.platforms)];
+    if (typeof raw.autoPlatforms === 'boolean') result.autoPlatforms = raw.autoPlatforms;
     if (validInteger(raw.monitorPort, 1024, 65535)) result.monitorPort = raw.monitorPort;
     if (Array.isArray(raw.models)) result.models = raw.models;
     if (['sticky', 'failover', 'balance'].includes(raw.endpointMode)) result.endpointMode = raw.endpointMode;
@@ -171,7 +178,7 @@
     $('endpointCooldownSec').value = String(Math.round((options.endpointCooldownMs ?? 60000) / 1000));
     for (const platform of platforms) $(`platform-${platform}`).checked = options.platforms.includes(platform);
     for (const key of ['excludedGroups', 'allowedGroups']) $(key).value = options[key].join(', ');
-    for (const key of ['requirePassed', 'autoCreateKeys', 'bareModelIds', 'evictIdleKeys']) $(key).checked = options[key];
+    for (const key of ['requirePassed', 'autoCreateKeys', 'bareModelIds', 'evictIdleKeys', 'autoPlatforms']) $(key).checked = options[key];
     $('models').value = options.models.map(model => {
       const { id } = modelIdentity(model);
       const limit = validInteger(model.context, 1, Number.MAX_SAFE_INTEGER);
@@ -243,7 +250,7 @@
     if (chips) {
       const counts = new Map();
       for (const group of all) counts.set(group.platform, (counts.get(group.platform) ?? 0) + 1);
-      const items = [['all', '全部', all.length], ...platforms.filter(platform => counts.has(platform)).map(platform => [platform, platformLabel[platform], counts.get(platform)])];
+      const items = [['all', '全部', all.length], ...[...counts.keys()].filter(validPlatformId).sort().map(platform => [platform, platformLabel[platform] ?? platform, counts.get(platform)])];
       chips.innerHTML = items.map(([key, label, count]) =>
         `<button type="button" class="chip-filter${state.pickerPlatform === key ? ' is-active' : ''}" data-platform="${key}" aria-pressed="${state.pickerPlatform === key}">${escapeHtml(label)}<span>${count}</span></button>`).join('');
     }
@@ -322,7 +329,7 @@
       let context;
       let output;
       for (const token of extra) {
-        if (['responses', 'chat', 'gemini'].includes(token)) {
+        if (['responses', 'chat', 'gemini', 'anthropic'].includes(token)) {
           if (api) invalid('models', `第 ${index + 1} 个模型重复写了协议。`);
           api = token;
           continue;
@@ -335,10 +342,16 @@
         else if (output === undefined) output = value;
         else invalid('models', `第 ${index + 1} 个模型最多带 context 与 output 两个数字。`);
       }
-      const protocol = api ?? $('defaultApi').value;
-      if (!['responses', 'chat', 'gemini'].includes(protocol)
-        || (protocol === 'gemini' && identity.platform !== 'gemini') || (identity.platform === 'gemini' && protocol === 'chat')) {
-        invalid('models', `第 ${index + 1} 个模型协议无效：Gemini 使用 responses 或 gemini，其他平台使用 responses 或 chat。`);
+      const bareModel = identity.id.split('::').pop();
+      const protocol = api ?? (['anthropic', 'claude'].includes(identity.platform) ? 'anthropic'
+        : identity.platform === 'antigravity' ? (/^claude/i.test(bareModel) ? 'anthropic' : 'gemini')
+          : $('defaultApi').value);
+      if (!['responses', 'chat', 'gemini', 'anthropic'].includes(protocol)
+        || (protocol === 'gemini' && !['gemini', 'antigravity'].includes(identity.platform))
+        || (identity.platform === 'gemini' && protocol === 'chat')
+        || (protocol === 'anthropic' && identity.platform === 'gemini')
+        || (['anthropic', 'claude'].includes(identity.platform) && protocol !== 'anthropic')) {
+        invalid('models', `第 ${index + 1} 个模型协议无效：Anthropic 平台使用 anthropic，Gemini 使用 responses 或 gemini，其他平台使用 responses 或 chat。`);
       }
       if (context !== undefined && output !== undefined && output > context) {
         invalid('models', `第 ${index + 1} 个模型的输出上限不能大于上下文窗口。`);
@@ -385,6 +398,7 @@
     if (!enabledPlatforms.length) invalid('platform-openai', '请至少选择一个平台。');
     const values = {
       platforms: enabledPlatforms,
+      autoPlatforms: $('autoPlatforms').checked,
       monitorPort: readNumber('monitorPort', '回环端口', 1024, 65535),
       strategy: $('strategy').value,
       maxMultiplier: readNumber('maxMultiplier', '最高倍率', 0, 100, false),
@@ -815,7 +829,7 @@
 
     const counts = new Map();
     for (const row of rows) counts.set(row.platform, (counts.get(row.platform) ?? 0) + 1);
-    const chips = [['all', '全部', rows.length], ...platforms.filter(p => counts.has(p)).map(p => [p, platformLabel[p], counts.get(p)])];
+    const chips = [['all', '全部', rows.length], ...[...counts.keys()].filter(validPlatformId).sort().map(p => [p, platformLabel[p] ?? p, counts.get(p)])];
     $('monitor-filters').innerHTML = chips.map(([key, label, count]) =>
       `<button type="button" class="filter${state.filter === key ? ' is-active' : ''}" data-filter="${key}">${label}<span>${count}</span></button>`).join('');
 

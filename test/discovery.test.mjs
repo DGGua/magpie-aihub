@@ -126,6 +126,25 @@ test('unknown or empty cards without a finite restriction produce a descriptive 
   }
 });
 
+test('a new upstream platform is discovered and namespaced without a settings change', async () => {
+  const { router } = fixture({
+    groups: [group(1, { platform: 'anthropic' })],
+    providers: [hall(1, ['claude-sonnet-4-5'], { platform: 'anthropic' })],
+  });
+  assert.deepEqual(await router.discover(), ['anthropic::claude-sonnet-4-5']);
+  assert.deepEqual(settings().platforms, ['openai', 'deepseek', 'zhipu', 'kimi', 'grok', 'gemini']);
+});
+
+test('autoPlatforms off keeps the stored platform selection authoritative', async () => {
+  const { router } = fixture({
+    groups: [group(1, { platform: 'anthropic' }), group(2)],
+    providers: [hall(1, ['claude-sonnet-4-5'], { platform: 'anthropic' }), hall(2, ['gpt-5.6'])],
+    options: { autoPlatforms: false },
+  });
+  assert.deepEqual(await router.discover(), ['gpt-5.6']);
+  assert.deepEqual(router.platforms, ['openai', 'deepseek', 'zhipu', 'kimi', 'grok', 'gemini']);
+});
+
 test('catalogue failures surface rather than returning an empty successful discovery', async () => {
   const { router } = fixture({ failure: { path: '/api/v1/groups/available', status: 403 } });
   await assert.rejects(router.discover(), error => error.status === 403);

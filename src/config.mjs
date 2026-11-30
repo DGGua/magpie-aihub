@@ -19,7 +19,7 @@ const defaults = {
   excludedGroups: [], allowedGroups: [], requirePassed: false,
   defaultApi: 'responses', models: [], autoCreateKeys: false, bareModelIds: false,
   evictIdleKeys: true, evictIdleDays: 7, keyDefaultsMigrated: false,
-  platforms: [...PLATFORMS], monitorPort: 19871,
+  platforms: [...PLATFORMS], autoPlatforms: true, monitorPort: 19871,
   // Deprecated: the page service is always on, so this stored option is accepted
   // for older installs and otherwise ignored.
   monitorEnabled: false,
@@ -71,7 +71,7 @@ export function settings(raw = {}) {
   if (!['sticky', 'failover', 'balance'].includes(o.endpointMode)) throw new Error('Invalid endpointMode');
   if (!['off', 'p2c', 'weighted'].includes(o.spread)) throw new Error('Invalid spread');
   o.endpoints = parseEndpoints(o.endpoints);
-  if ([o.requirePassed, o.autoCreateKeys, o.bareModelIds, o.evictIdleKeys, o.keyDefaultsMigrated, o.monitorEnabled].some(v => typeof v !== 'boolean')) throw new Error('Boolean option expected');
+  if ([o.requirePassed, o.autoCreateKeys, o.bareModelIds, o.evictIdleKeys, o.keyDefaultsMigrated, o.monitorEnabled, o.autoPlatforms].some(v => typeof v !== 'boolean')) throw new Error('Boolean option expected');
   if (!Array.isArray(o.platforms) || !o.platforms.length || !o.platforms.every(validPlatform) || new Set(o.platforms).size !== o.platforms.length) throw new Error('Invalid platforms');
   o.platforms = [...o.platforms];
   for (const key of ['excludedGroups', 'allowedGroups']) {

@@ -198,7 +198,7 @@
                 </label>
                 <label class="field">
                   <span class="field-label">每账户 Key 上限</span>
-                  <input id="maxKeysPerAccount" name="maxKeysPerAccount" type="number" min="1" max="32" step="1" value="8">
+                  <input id="maxKeysPerAccount" name="maxKeysPerAccount" type="number" min="1" max="32" step="1" value="32">
                   <small>插件创建的专用 Key 总数上限，1–32。</small>
                 </label>
                 <label class="field">
@@ -212,15 +212,15 @@
                   <small>每个平台最多占几把专用 Key，0 表示不限制；防止分组多的平台吃满候选池。</small>
                 </label>
                 <label class="field field-switch">
-                  <span class="field-label">新模型换组时淘汰闲置 Key</span>
-                  <input id="evictIdleKeys" name="evictIdleKeys" type="checkbox">
+                  <span class="field-label">名额不足时自动清理闲置 Key</span>
+                  <input id="evictIdleKeys" name="evictIdleKeys" type="checkbox" checked>
                   <span class="switch-track" aria-hidden="true"></span>
-                  <small>默认关闭。只在 Key 名额已满、且新模型所在分组没有 Key 时触发一次：淘汰插件自建、超过闲置天数、又不在本次候选里的 Key。</small>
+                  <small>默认开启。只在 Key 名额已满且需要为新分组建 Key 时，清理足以释放所需名额的闲置专用 Key。</small>
                 </label>
                 <label class="field">
                   <span class="field-label">闲置天数</span>
                   <input id="evictIdleDays" name="evictIdleDays" type="number" min="1" max="90" step="1" value="7">
-                  <small>超过这个天数没有使用才可能被淘汰；没有时间记录的 Key 一律保留。</small>
+                  <small>达到这个天数才可清理；从未使用的 Key 按创建时间计算，无法核实时间则保留。</small>
                 </label>
               </div>
             </section>
@@ -238,6 +238,12 @@
                 <label class="chip"><input id="platform-grok" type="checkbox" checked><span>Grok</span></label>
                 <label class="chip"><input id="platform-gemini" type="checkbox" checked><span>Gemini</span></label>
               </div>
+              <label class="field field-wide field-switch">
+                <span class="field-label">自动启用上游新平台</span>
+                <input id="autoPlatforms" name="autoPlatforms" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <small>默认开启。AIHub 目录里出现新的平台（如 Anthropic）时自动纳入路由，并按其协议转发；关闭后只使用上面勾选的平台。</small>
+              </label>
               <div class="grid">
                 <label class="field">
                   <span class="field-label">默认 API</span>
@@ -251,7 +257,7 @@
               <label class="field field-wide">
                 <span class="field-label">模型列表 <span class="optional">可选，每行一个</span></span>
                 <textarea id="models" name="models" rows="6" spellcheck="false" autocomplete="off" placeholder="model-id|responses&#10;deepseek::deepseek-chat|chat|128000|8192&#10;gemini::gemini-2.5-pro|gemini|1048576|65536" aria-describedby="models-help"></textarea>
-                <small id="models-help">OpenAI 直接写模型 ID；其他平台写 <code>platform::modelID</code>。行尾可加 <code>|responses</code>、<code>|chat</code>，Gemini 另外接受原生 <code>|gemini</code>；再往后依次是 <code>|context</code>、<code>|output</code>（正整数）。不写窗口大小时按平台和模型名取保守默认值（Gemini 1M、GPT-5 400k、GLM-4.5 200k 等），写了的以显式值为准。最多 200 个。留空时自动发现，不建 Key、不跑推理；故障切换保持平台与模型不变。</small>
+                <small id="models-help">OpenAI 直接写模型 ID；其他平台写 <code>platform::modelID</code>（例如 <code>anthropic::claude-sonnet-4-5</code>）。行尾可加 <code>|responses</code>、<code>|chat</code>，Gemini 另外接受原生 <code>|gemini</code>，Anthropic 平台自动使用 <code>|anthropic</code>；再往后依次是 <code>|context</code>、<code>|output</code>（正整数）。不写窗口大小时按平台和模型名取保守默认值（Gemini 1M、GPT-5 400k、GLM-4.5 200k 等），写了的以显式值为准。最多 200 个。留空时自动发现，不建 Key、不跑推理；故障切换保持平台与模型不变。</small>
               </label>
             </section>
 
@@ -289,7 +295,7 @@
           <div class="monitor-actions">
             <span id="monitor-updated" class="monitor-updated"></span>
             <button id="monitor-refresh" class="btn btn-quiet" type="button">刷新</button>
-            <button id="monitor-prune" class="btn btn-quiet" type="button" title="只删除本插件创建的、当前没有分组在用的专用 Key">清理闲置 Key</button>
+            <button id="monitor-prune" class="btn btn-quiet" type="button" title="先预览符合闲置天数和使用保护条件的插件专用 Key，再确认删除">清理闲置 Key</button>
           </div>
         </div>
         <div id="monitor-accounts" class="accounts"></div>

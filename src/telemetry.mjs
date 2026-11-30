@@ -26,12 +26,15 @@ export async function monitorSnapshot(runtimes, options, now = Date.now) {
       : error?.status === 401 ? 'account_sign_in_required'
       : error?.status === 403 ? 'catalogue_access_denied' : 'catalogue_unavailable';
     router.prune();
+    if (catalogue.status === 'fulfilled') router.notePlatforms?.(catalogue.value);
     const billing = billingResult.status === 'fulfilled' ? billingResult.value : undefined;
     const rows = account.directoryRows ?? account.snapshot?.rows ?? [];
+    router.notePlatforms?.(rows);
+    const enabledPlatforms = Array.isArray(router.platforms) ? router.platforms : options.platforms;
     const groups = rows.slice(0, 500).map(c => {
       const reasons = [];
       if (c.routeEligible === false) reasons.push('分组未发布、非活动或费率证据不完整');
-      if (!options.platforms.includes(c.platform ?? 'openai')) reasons.push('平台未启用');
+      if (!enabledPlatforms.includes(c.platform ?? 'openai')) reasons.push('平台未启用');
       if (options.excludedGroups.includes(c.groupId)) reasons.push('手工排除');
       if (options.allowedGroups.length && !options.allowedGroups.includes(c.groupId)) reasons.push('不在允许分组中');
       const cap = options.platformCaps?.[c.platform ?? 'openai'] ?? options.maxMultiplier;

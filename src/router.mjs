@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ORIGIN } from './config.mjs';
 import { EndpointPool } from './endpoints.mjs';
-import { validPlatform, publicModelId, modelDescriptor, bareModelId, splitModelId } from './platforms.mjs';
+import { PLATFORMS, validPlatform, publicModelId, modelDescriptor, bareModelId, splitModelId } from './platforms.mjs';
 import { keyFailure } from './errors.mjs';
 import { proxyFor } from './proxy.mjs';
 import { geminiPath, geminiStream, fromGeminiResponse, toGeminiRequest } from './gemini.mjs';
@@ -62,6 +62,23 @@ export class Router {
     this.locks = new Map(); this.lastRoutes = [];
     this.health = new Map(); this.spend = { day: '', usd: 0, tokens: 0 };
     this.priceSeen = new Map(); this.priceChanges = []; this.counters = { requests: 0, failures: 0 };
+    // Platforms seen in a catalogue response. With autoPlatforms on they join the
+    // enabled set for this process, so a new AIHub platform needs no settings edit.
+    this.discoveredPlatforms = new Set();
+  }
+  get platforms() {
+    const out = [...this.o.platforms];
+    for (const platform of [...this.discoveredPlatforms].sort()) if (!out.includes(platform)) out.push(platform);
+    return out;
+  }
+  notePlatforms(rows) {
+    if (!this.o.autoPlatforms || !Array.isArray(rows)) return;
+    for (const row of rows) {
+      const platform = row && typeof row === 'object' ? row.platform ?? 'openai' : undefined;
+      // The six shipped platforms keep their checkbox meaning. Auto-discovery
+      // only adds platforms this plugin has never shipped a checkbox for.
+      if (validPlatform(platform) && !PLATFORMS.includes(platform)) this.discoveredPlatforms.add(platform);
+    }
   }
   // Circuit state is a sliding window rather than "one failure, one cooldown":
   // a single blip must not evict a group that has been healthy for hours.
@@ -122,7 +139,7 @@ export class Router {
   }
   eligibleGroup(c) {
     const o = this.o;
-    return o.platforms.includes(c.platform ?? 'openai') && !o.excludedGroups.includes(c.groupId) && (!o.allowedGroups.length || o.allowedGroups.includes(c.groupId)) &&
+    return this.platforms.includes(c.platform ?? 'openai') && !o.excludedGroups.includes(c.groupId) && (!o.allowedGroups.length || o.allowedGroups.includes(c.groupId)) &&
       c.multiplier <= this.capFor(c.platform ?? 'openai') && c.available !== false && !c.blocked &&
       (!o.requirePassed || c.passed === true) && (this.cooldown.get(c.groupId) ?? 0) <= this.now() &&
       !(this.o.maxInflightPerGroup > 0 && (this.inflight.get(c.groupId) ?? 0) >= this.o.maxInflightPerGroup);
@@ -161,7 +178,7 @@ export class Router {
     const o = this.o;
     const rowPlatform = c.platform ?? 'openai';
     if (rowPlatform !== platform) return 'platform mismatch';
-    if (!o.platforms.includes(rowPlatform)) return 'platform disabled';
+    if (!this.platforms.includes(rowPlatform)) return 'platform disabled';
     if (o.excludedGroups.includes(c.groupId)) return 'excluded group';
     if (o.allowedGroups.length && !o.allowedGroups.includes(c.groupId)) return 'outside the allowed list';
     if (c.multiplier > this.capFor(rowPlatform)) return 'over the multiplier cap';
@@ -200,7 +217,7 @@ export class Router {
         : '';
       return `${platformId} (cap ×${Number(this.capFor(platformId)).toFixed(3)}) ${bucket.listed}/${bucket.groups} listed, ${bucket.eligible} eligible${cheapest}${why}`;
     }).join('; ');
-    return `enabled ${this.o.platforms.join('/')}; ${parts}; ${cards} groups publish model cards`;
+    return `enabled ${this.platforms.join('/')}; ${parts}; ${cards} groups publish model cards`;
   }
   routeFailure(rows, model, platform, catalogue = rows) {
     const tally = new Map();
@@ -276,8 +293,10 @@ export class Router {
     const request = input instanceof Request && init === undefined ? input : new Request(input, init);
     const url = new URL(request.url);
     const native = /^\/v1beta\/models\/([A-Za-z0-9_.@+-]{1,160}):(generateContent|streamGenerateContent)$/.exec(url.pathname);
-    const validQuery = native?.[2] === 'streamGenerateContent' ? url.search === '?alt=sse' || !url.search : !url.search;
-    if (!this.endpoints.has(url.origin) || !validQuery || (!native && !['/v1/responses', '/v1/chat/completions', '/v1/models'].includes(url.pathname)))
+    const messages = url.pathname === '/v1/messages';
+    const messageQuery = messages && (url.search === '' || url.search === '?beta=true');
+    const validQuery = native?.[2] === 'streamGenerateContent' ? url.search === '?alt=sse' || !url.search : (messages ? messageQuery : !url.search);
+    if (!this.endpoints.has(url.origin) || !validQuery || (!native && !['/v1/responses', '/v1/chat/completions', '/v1/models', '/v1/messages'].includes(url.pathname)))
       return errorResponse('Only supported AIHub inference and model-discovery endpoints are allowed', 400);
     if (url.pathname === '/v1/models') {
       if (request.method !== 'GET') return errorResponse('Method not allowed', 405);
@@ -309,10 +328,11 @@ export class Router {
       hint = request.headers.get('x-aihub-auto-platform') ?? '';
       supplied = native ? native[1] : body.model;
       if (typeof supplied !== 'string' || !supplied) throw new Error();
-      const descriptor = modelDescriptor({ id: supplied, ...(hint ? { platform: hint } : native ? { platform: 'gemini' } : {}), api: native ? 'gemini' : url.pathname === '/v1/chat/completions' ? 'chat' : 'responses' });
+      const descriptor = modelDescriptor({ id: supplied, ...(hint ? { platform: hint } : native ? { platform: 'gemini' } : messages ? { platform: 'anthropic' } : {}), api: native ? 'gemini' : messages ? 'anthropic' : url.pathname === '/v1/chat/completions' ? 'chat' : 'responses' });
       platform = descriptor.platform; model = descriptor.modelId;
+      if (this.o.autoPlatforms && validPlatform(platform) && !PLATFORMS.includes(platform)) this.discoveredPlatforms.add(platform);
       bareModel = !native && splitModelId(supplied)[0] === undefined && (!hint || this.o.bareModelIds);
-      if (!validPlatform(platform) || !this.o.platforms.includes(platform) || (native && body.model !== undefined && body.model !== model)) throw new Error();
+      if (!validPlatform(platform) || !this.platforms.includes(platform) || (native && body.model !== undefined && body.model !== model)) throw new Error();
       if (!native) { body.model = model; bytes = Buffer.from(JSON.stringify(body)); }
     } catch { clearTimeout(budgetTimer); return errorResponse('Invalid or disabled platform/model/protocol combination', 400, 'invalid_platform_model'); }
     // Stateful server-side continuation cannot safely be replayed across provider accounts.
@@ -326,6 +346,7 @@ export class Router {
       signal.throwIfAborted();
       this.prune();
       const catalogue = await this.account.catalogue(this.o, signal);
+      this.notePlatforms(catalogue);
       this.counters.requests++;
       this.trackPrices(catalogue);
       if (!this.withinBudget()) return errorResponse('Daily budget reached; raise it in the plugin settings to keep routing today', 429, 'daily_budget_exceeded');
@@ -340,7 +361,7 @@ export class Router {
       // every bare name to openai first.
       const trusted = this.o.bareModelIds ? '' : hint;
       const inferable = bareModel || (Boolean(trusted) && !native && splitModelId(supplied)[0] === undefined);
-      const order = trusted && this.o.platforms.includes(trusted) ? [trusted, ...this.o.platforms.filter(item => item !== trusted)] : this.o.platforms;
+      const order = trusted && this.platforms.includes(trusted) ? [trusted, ...this.platforms.filter(item => item !== trusted)] : this.platforms;
       let candidates = [];
       if (inferable) {
         for (const requirePrice of [true, false]) {
@@ -480,11 +501,14 @@ export class Router {
         attempts++;
         // A native Gemini call already speaks the protocol; only the OpenAI shapes are translated.
         const gemini = !native && (candidate.platform ?? 'openai') === 'gemini';
+        const anthropic = !native && messages;
         const headers = new Headers(gemini
           ? { 'content-type': 'application/json', 'x-goog-api-key': key.key }
-          : { 'content-type': 'application/json', ...(native ? { 'x-goog-api-key': key.key } : { authorization: `Bearer ${key.key}` }) });
+          : anthropic
+            ? { 'content-type': 'application/json', 'x-api-key': key.key, 'anthropic-version': request.headers.get('anthropic-version') || '2023-06-01' }
+            : { 'content-type': 'application/json', ...(native ? { 'x-goog-api-key': key.key } : { authorization: `Bearer ${key.key}` }) });
         // Deliberate allowlist: never leak Magpie/client credentials, cookies or internal session IDs.
-        if (!gemini) for (const name of ['accept', 'openai-beta']) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
+        if (!gemini) for (const name of anthropic ? ['accept', 'anthropic-beta', 'anthropic-version'] : ['accept', 'openai-beta']) if (request.headers.has(name)) headers.set(name, request.headers.get(name));
         const target = gemini ? `${endpoint}${geminiPath(model, streaming)}` : `${endpoint}${url.pathname}${url.search}`;
         const payloadBytes = gemini ? JSON.stringify(toGeminiRequest(payload, inboundPath)) : bytes;
         const attempt = new AbortController();
@@ -532,6 +556,24 @@ export class Router {
             return errorResponse(`AIHub rejected the request with HTTP ${response.status}${detail} (POST ${url.pathname} via group ${candidate.groupId})`, response.status);
           }
           this.endpoints.praise(endpoint, this.now() - began);
+          // Anthropic Messages is already the client's protocol: pass a
+          // non-streaming JSON body through unchanged and account for its usage.
+          if (anthropic && !streaming) {
+            clearTimeout(timer);
+            const raw = await response.text();
+            let json;
+            try { json = JSON.parse(raw); } catch { throw new Error('Anthropic returned a body that is not JSON'); }
+            const meta = json?.usage ?? {};
+            this.charge(candidate, (Number(meta.input_tokens) || 0) + (Number(meta.output_tokens) || 0));
+            const duration = this.now() - began;
+            this.latency.set(candidate.groupId, (this.latency.get(candidate.groupId) ?? duration) * 0.8 + duration * 0.2);
+            if (session) { this.sessions.set(session, { groupId: candidate.groupId, endpoint, until: this.now() + this.o.sessionTtlMs }); this.prune(); }
+            this.praise(candidate.groupId);
+            this.recordRoute(candidate, model, 'success');
+            return new Response(raw, {
+              status: 200, headers: { 'content-type': response.headers.get('content-type') || 'application/json; charset=utf-8' },
+            });
+          }
           // Gemini speaks generateContent, so a non-streaming call is translated
           // whole instead of being piped through.
           if (gemini && !streaming) {
@@ -576,7 +618,8 @@ export class Router {
             const text = tail + piece;
             for (const match of text.matchAll(/"usage"\s*:\s*\{[^{}]*\}/g)) {
               try {
-                const u = JSON.parse(match[0].slice(match[0].indexOf('{'))).usage;
+                const parsed = JSON.parse(match[0].slice(match[0].indexOf('{')));
+                const u = parsed.usage ?? parsed;
                 usage.input = Math.max(usage.input, Number(u?.input_tokens ?? u?.prompt_tokens ?? 0) || 0);
                 usage.output = Math.max(usage.output, Number(u?.output_tokens ?? u?.completion_tokens ?? 0) || 0);
               } catch { /* a fragment split across chunks is retried with the next one */ }
@@ -697,9 +740,10 @@ export class Router {
     signal?.throwIfAborted();
     const ids = new Set();
     if (this.account.data.mode !== 'managed') {
+      this.notePlatforms(this.account.data.keys);
       for (const key of this.account.data.keys.slice(0, this.o.maxKeysPerAccount)) {
         const platform = key.platform ?? 'openai';
-        if (!this.o.platforms.includes(platform)) continue;
+        if (!this.platforms.includes(platform)) continue;
         for (const id of await this.account.modelIds(key, this.o, signal)) ids.add(publicModelId(platform, id));
       }
       this.noteDiscovery(ids);
@@ -707,6 +751,7 @@ export class Router {
     }
     this.prune();
     const catalogue = await this.account.catalogue(this.o, signal);
+    this.notePlatforms(catalogue);
     const candidates = catalogue.filter(c => this.eligibleGroup(c));
     // No account-visible/eligible groups is a legitimate empty result. A group
     // with unknown models is different: do not report successful empty discovery.

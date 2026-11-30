@@ -1,6 +1,6 @@
 # 配置与凭据
 
-插件无环境变量配置入口，无外部依赖；由 Magpie options 和 auth API 配置。固定供应商 aihub-auto、origin 默认 https://aihub.top（「AIHub 端点」里可加多个入口做故障转移，最多 8 个）；Responses / Chat / models base 为 /v1，原生 Gemini 为 /v1beta。见 [配置](../src/config.mjs)、[平台](../src/platforms.mjs)、[清单](../package.json)。v0.9.5 为预发布版本，真实生产联调未验证；六平台接口仅按公开代码核对，现有验证为 local mock、Edge 合成代理与官方宿主合成加载。
+插件无环境变量配置入口，无外部依赖；由 Magpie options 和 auth API 配置。固定供应商 aihub-auto、origin 默认 https://aihub.top（「AIHub 端点」里可加多个入口做故障转移，最多 8 个）；Responses / Chat / Anthropic Messages / models base 为 /v1，原生 Gemini 为 /v1beta。见 [配置](../src/config.mjs)、[平台](../src/platforms.mjs)、[清单](../package.json)。v0.9.6 为预发布版本，真实生产联调未验证；各平台接口仅按公开代码核对，现有验证为 local mock、Edge 合成代理与官方宿主合成加载。
 
 ## 非敏感 options
 
@@ -8,9 +8,10 @@
 
 | Name | 默认值 / 合法范围 | used-by / 作用域 | 风险与变更意义 |
 | --- | --- | --- | --- |
-| platforms | [openai,deepseek,zhipu,kimi,grok,gemini]；支持平台的非空、无重复数组 | UI + 入口 / Router | 限制启用平台；同平台同模型 failover，不跨平台 |
+| platforms | [openai,deepseek,zhipu,kimi,grok,gemini]；合法平台 ID 的非空、无重复数组 | UI + 入口 / Router | 启用的内置平台；同平台同模型 failover，不跨平台。上游新平台由 autoPlatforms 补充 |
+| autoPlatforms | true；布尔 | UI + 入口 / Router | 自动把 AIHub 目录中新出现的平台加入可用平台；关闭后只使用 platforms 列出的平台 |
 | maxMultiplier | 0.16；0–100 有限数 | UI + Router | 名义倍率上限，0 仅免费组；不是金额预算 / Key 配额 |
-| platformCaps | {}；平台→上限映射 | UI + Router | 每个平台自己的倍率上限，未列出的平台用 maxMultiplier；键只接受 openai/deepseek/zhipu/kimi/grok/gemini |
+| platformCaps | {}；平台→上限映射 | UI + Router | 每个平台自己的倍率上限，未列出的平台用 maxMultiplier；键接受合法平台 ID（包括自动发现的新平台） |
 | strategy | balanced；economy / balanced / speed / price / value / reliable | UI + Router | 按倍率、倍率×(1+min(ms,60000)/10000)、延迟、真实价格排序；`value` = 价格×(1+min(ms,60000)/10000)×(1+3×(1-成功率))；`reliable` = (1-成功率)×1e6+价格；未知延迟取 30000ms |
 | maxAttempts | 3；整数 1–5 | UI + Router | 推理发送次数含首次；Key / 模型读取不计入；首块前切换可能重复计费 |
 | poolSize | 4；整数 1–32 | UI + Router | 一次路由最多依次尝试的候选分组数；不限制 Key 总数，池满不换/删 Key |
@@ -30,8 +31,8 @@
 | dailyBudget | 0；0–1000000 有限数 | UI + Router | 每日花费上限，按响应 usage 与分组真实价格累计；0 关闭；超限返回 429 `daily_budget_exceeded` |
 | priceAlertRatio | 0.2；0.01–10 有限数 | UI + Router | 真实价格相对上次观测的变化比例阈值，超出则记入监控「价格波动」；只提示，不参与路由 |
 | breakerWindowMs / breakerMinSamples / breakerFailureRate | 300000 / 5 / 0.5 | Router | 滑动窗口熔断参数：窗口内失败数 ≥ 样本下限且失败率 > 阈值才冷却分组 |
-| defaultApi | responses；responses / chat | UI + 入口 | 宿主默认适配协议，不转换请求语义；Gemini 不支持 chat，原生须逐模型选择 |
-| models | []；最多 200 项且公共 ID 唯一 | UI + 入口 | 字符串或 {id,platform?,api?,context?,output?}；原始 ID 1–160 个允许字符；非 OpenAI namespace 或显式 platform，二者须一致；api 为 responses / chat / gemini，Gemini 仅 responses / gemini，其余 responses / chat；context / output 正安全整数；未显式配置时按平台与模型名取保守默认值（Gemini 1M、GPT-5 400k、GLM-4.5+ 200k 等），显式值优先。空列表发现，不证明推理可用 |
+| defaultApi | responses；responses / chat | UI + 入口 | 宿主默认适配协议，不转换请求语义；Gemini 不支持 chat，原生须逐模型选择；Anthropic 平台固定走 /v1/messages，不受此项影响 |
+| models | []；最多 200 项且公共 ID 唯一 | UI + 入口 | 字符串或 {id,platform?,api?,context?,output?}；原始 ID 1–160 个允许字符；非 OpenAI namespace 或显式 platform，二者须一致；api 为 responses / chat / gemini / anthropic；Anthropic/claude 固定 anthropic，Gemini 仅 responses / gemini，其余平台 responses / chat 或按模型前缀推断；context / output 正安全整数；未显式配置时按平台与模型名取保守默认值（Gemini 1M、GPT-5 400k、GLM-4.5+ 200k 等），显式值优先。空列表发现，不证明推理可用 |
 | monitorPort | 19871；整数 1024–65535 | UI + 入口 / page.service | 页面服务与只读监控的回环端口；仅默认候选，尚未生产分配或确认可用；需核对宿主端口与服务桥接 |
 | refreshMs | 60000；整数 10000–3600000ms | 服务端，UI 保留 | 目录 / 模型缓存新鲜期，惰性刷新，不是轮询 |
 | maxStaleMs | 600000；整数 10000–3600000ms | 服务端，UI 保留 | 刷新失败可用快照年龄，取消不回退，不保证状态有效 |
