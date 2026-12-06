@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeHall } from '../src/api.mjs';
+import { normalizeHall, groupInventory } from '../src/api.mjs';
 
 const row = (id, range_cache) => ({ group_id: id, platform: 'openai', rate_multiplier: 0.05, range_cache });
 
@@ -68,4 +68,13 @@ test('a hall row that only reports the 1h window still shows a rate', () => {
   assert.equal(entry.metrics.successRate, 0.83);
   assert.equal(entry.metrics.successRateWindow, '1h');
   assert.equal(entry.metrics.reputation, 4.2);
+});
+
+test('group inventory carries the reasoning ceiling and per-model mappings', () => {
+  const group = { id: 51, status: 'active', platform: 'openai', rate_multiplier: 0.1,
+    max_reasoning_effort: 'HIGH', reasoning_effort_mappings: [{ from: 'max', to: 'high', match_type: 'exact', model: 'gpt-5.6' }, null, 'bad'] };
+  const hall = normalizeHall([{ group_id: 51, platform: 'openai', rate_multiplier: 0.1, visible_in_hall: true, available: true }]);
+  const entry = groupInventory(group, {}, hall);
+  assert.deepEqual(entry.reasoning, { max: 'high', mappings: [{ from: 'max', to: 'high', match_type: 'exact', model: 'gpt-5.6' }] });
+  assert.equal(groupInventory({ ...group, max_reasoning_effort: 'turbo' }, {}, hall).reasoning.max, undefined);
 });

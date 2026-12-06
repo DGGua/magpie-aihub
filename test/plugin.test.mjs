@@ -189,3 +189,13 @@ test('model discovery failure keeps the provider catalogue instead of blanking i
     assert.deepEqual(Object.keys(kept), ['kept']);
   } finally { globalThis.fetch = priorFetch; }
 });
+
+test('provider models expose Magpie reasoning variants for reasoning-capable families', async () => {
+  const hooks = await entry.server({ client: {} });
+  const data = manualBundle(JSON.stringify([{ groupId: 1, key: 'SYNTHETIC', multiplier: 0.1, models: ['gpt-5.6', 'text-embedding-3-large'] }]));
+  const models = await hooks.provider.models({ models: {} }, { auth: { key: JSON.stringify({ version: 1, mode: 'manual', instanceId: 'reasoning-default', keys: data }) } });
+  assert.equal(models['gpt-5.6'].capabilities.reasoning, true);
+  assert.deepEqual(Object.keys(models['gpt-5.6'].variants), ['low', 'max', 'medium', 'minimal', 'xhigh', 'high'].sort());
+  assert.equal(models['text-embedding-3-large'].capabilities.reasoning, false);
+  assert.deepEqual(models['text-embedding-3-large'].variants, {});
+});

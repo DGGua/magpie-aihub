@@ -177,13 +177,14 @@ async function AIHubPlugin({ client }, initialOptions = {}) {
           const descriptor = modelDescriptor(id, descriptorApi(id, options.defaultApi));
           const key = options.bareModelIds ? descriptor.modelId : id;
           const guessed = defaultLimits(descriptor.platform, descriptor.modelId);
+          const reasoning = item.router.modelInfo(id);
           return [key, {
           id: key, providerID: PROVIDER, name: key,
           api: { id: descriptor.modelId, url: protocolBase(descriptor.api), npm: protocolNpm(descriptor.api) },
           limit: { context: guessed.context, output: guessed.output },
-          capabilities: { reasoning: false, toolcall: true, attachment: false, input: { text: true, image: false }, output: { text: true } },
+          capabilities: { reasoning: reasoning.reasoning, toolcall: true, attachment: false, input: { text: true, image: false }, output: { text: true } },
           cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-          variants: {}, headers: { 'x-aihub-auto-platform': descriptor.platform }, options: {}, release_date: '', status: 'active',
+          variants: reasoning.variants, headers: { 'x-aihub-auto-platform': descriptor.platform }, options: {}, release_date: '', status: 'active',
         }];
         }));
         item.lastDiscoveredModels = models;

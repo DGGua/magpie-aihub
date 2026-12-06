@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLATFORMS, modelDescriptor, protocolNpm, publicModelId } from '../src/platforms.mjs';
+import { PLATFORMS, modelDescriptor, protocolNpm, publicModelId, reasoningEfforts } from '../src/platforms.mjs';
 import { configModels, manualBundle, ORIGIN, settings } from '../src/config.mjs';
 import { Router } from '../src/router.mjs';
 import { Account } from '../src/account.mjs';
@@ -251,4 +251,36 @@ test('a Messages request without a platform hint defaults to Anthropic instead o
   const response = await f.router.fetch(post('/v1/messages', { model: 'claude-sonnet-4-5', max_tokens: 8, messages: [] }));
   assert.equal(response.status, 200);
   assert.deepEqual(f.prepared.map(c => c.platform), ['anthropic']);
+});
+
+test('reasoning ladders follow the model family and the group ceiling, never a group flag alone', () => {
+  assert.deepEqual(reasoningEfforts('openai', 'gpt-5.6'), ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(reasoningEfforts('openai', 'gpt-5.6', { max: 'high' }), ['minimal', 'low', 'medium', 'high']);
+  assert.deepEqual(reasoningEfforts('anthropic', 'claude-sonnet-4-5'), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(reasoningEfforts('anthropic', 'claude-sonnet-4-5', { max: 'medium' }), ['low', 'medium']);
+  assert.deepEqual(reasoningEfforts('gemini', 'gemini-3-pro'), ['low', 'high']);
+  assert.deepEqual(reasoningEfforts('openai', 'text-embedding-3-large', { max: 'high' }), []);
+  assert.deepEqual(reasoningEfforts('openai', 'gpt-4o', { max: 'high' }), [], 'a group ceiling is not a support declaration');
+  assert.deepEqual(reasoningEfforts('openai', 'future-model', { mappings: [{ model: 'future-model', match_type: 'exact' }] }),
+    ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'an explicit per-model mapping proves reasoning support');
+  assert.deepEqual(reasoningEfforts('openai', 'future-model-x', { mappings: [{ model: 'future-', match_type: 'prefix' }] }).length, 6);
+});
+
+test('the host effort header reaches each upstream protocol only when the model declares it', async () => {
+  const rows = [candidate('openai', 1, { models: ['gpt-5.6'], reasoning: { max: 'high' } })];
+  const f = fixture(rows, {}, () => new Response('ok'));
+  await f.router.discover();
+  const response = await f.router.fetch(post('/v1/responses', { model: 'gpt-5.6', input: 'hi' }, { 'x-magpie-effort': 'high' }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(String(f.calls[0].init.body)).reasoning, { effort: 'high' });
+
+  const chat = fixture(rows, {}, () => new Response('ok'));
+  await chat.router.discover();
+  await chat.router.fetch(post('/v1/chat/completions', { model: 'gpt-5.6', messages: [] }, { 'x-magpie-effort': 'high' }));
+  assert.equal(JSON.parse(String(chat.calls[0].init.body)).reasoning_effort, 'high');
+
+  const anthropic = fixture([candidate('anthropic', 2, { models: ['claude-sonnet-4-5'] })], {}, () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }));
+  await anthropic.router.discover();
+  await anthropic.router.fetch(post('/v1/messages', { model: 'anthropic::claude-sonnet-4-5', max_tokens: 8, messages: [] }, { 'x-magpie-effort': 'medium' }));
+  assert.deepEqual(JSON.parse(String(anthropic.calls[0].init.body)).output_config, { effort: 'medium' });
 });

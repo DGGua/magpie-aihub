@@ -1,5 +1,16 @@
 # 测试覆盖与验收记录
 
+## v0.9.7 模型推理强度自动同步
+
+2026-12-07，本地 Windows / Node 24 对本版执行 `node --test`：335 项通过，失败、取消、跳过均为 0；`npm run check` exit 0；`npm pack --dry-run` 为 30 个预期文件、版本 0.9.7。新增覆盖：
+
+- `test/platforms.test.mjs`：推理模型按平台生成档位；分组 `max_reasoning_effort` 只截断上限，不会把 embedding 或 `gpt-4o` 误标为推理模型；`reasoning_effort_mappings` 的 exact/prefix 规则可声明新模型；`x-magpie-effort` 在 Responses、Chat Completions 与 Anthropic Messages 请求体中的注入路径。
+- `test/discovery.test.mjs`：托管目录里 `max_reasoning_effort: high` 的分组只让 `gpt-5.6` 暴露 minimal/low/medium/high 四档，`gpt-4o` 保持不支持推理。
+- `test/plugin.test.mjs`：`provider.models` 为推理模型输出 `capabilities.reasoning: true` 与非空 `variants`，普通模型输出 false 与空对象。
+- `test/hall.test.mjs`：分组行解析 `max_reasoning_effort` / `reasoning_effort_mappings` 并保留到目录库存。
+
+**未端到端验证**：尚未在真实 Magpie 宿主中用真实 AIHub 分组验证推理档位选择与上游请求；宿主 `m.reasoning` / `m.variants` 契约与 `X-Magpie-Effort` 请求头只按 Magpie v0.1.4840 公开源码核对。各平台实际是否接受某个档位仍由上游决定，测试不证明上游计费或真实推理行为。
+
 ## v0.9.6 平台自动发现
 
 2026-11-30，本地 Windows / Node 24 对本版执行 `node --test`：330 项通过，失败、取消、跳过均为 0；`npm run check` exit 0；`npm pack --dry-run` 为 30 个预期文件、版本 0.9.6。新增覆盖：

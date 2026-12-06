@@ -34,6 +34,38 @@ export function platformProtocol(platform, modelId = '', fallback = 'responses')
   return fallback === 'chat' ? 'chat' : 'responses';
 }
 
+// Reasoning levels Magpie can offer in its model picker. Anthropic calls the
+// same concept `effort`; OpenAI-compatible gateways accept `reasoning_effort`.
+const ANTHROPIC_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+const OPENAI_EFFORTS = Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const GEMINI_EFFORTS = Object.freeze(['low', 'high']);
+const NON_REASONING_MODEL = /(?:embedding|embed|rerank|moderation|whisper|tts|text-to-speech|image|audio|dall-e|stable-diffusion|flux)/i;
+const REASONING_MODEL = /^(?:claude-(?:3[-.]?[57]|4(?:[.-]|$)|opus|sonnet|haiku)|gpt-(?:5|6)(?:[.-]|$)|o[1-9](?:[.-]|$)|codex(?:[.-]|$)|gemini-(?:2\.5|3)(?:[.-]|$)|deepseek-(?:r1|reasoner|v3\.[12])|grok-(?:3|4)(?:[.-]|$)|kimi-k(?:1\.5|2)|glm-(?:4\.[56]|5)|minimax-m[2-9]|qwen3)/i;
+// The upstream group's `max_reasoning_effort` is a ceiling, not a support
+// declaration (an empty ceiling means "follow the request"). Combine it with
+// the model family so a group cap cannot invent reasoning for embedding or
+// image models, while a reasoning model still gets its full usable ladder.
+export function reasoningEfforts(platform, modelId, policy = {}) {
+  if (NON_REASONING_MODEL.test(String(modelId))) return [];
+  const scale = platform === 'anthropic' || platform === 'claude'
+    ? ANTHROPIC_EFFORTS : platform === 'gemini' ? GEMINI_EFFORTS : OPENAI_EFFORTS;
+  // A mapping that names this model proves the group expects an explicit
+  // effort for it. A bare group ceiling does not: it only caps requests.
+  const mapped = (Array.isArray(policy?.mappings) ? policy.mappings : []).some(row => {
+    if (!row || typeof row !== 'object') return false;
+    const target = typeof row.model === 'string' ? row.model : '';
+    if (!target) return false;
+    const mode = typeof row.match_type === 'string' ? row.match_type.toLowerCase() : 'exact';
+    const id = String(modelId);
+    return mode === 'prefix' ? id.startsWith(target) : mode === 'suffix' ? id.endsWith(target) : id === target;
+  });
+  if (!REASONING_MODEL.test(String(modelId)) && !mapped) return [];
+  let efforts = [...scale];
+  const max = typeof policy?.max === 'string' ? policy.max.toLowerCase() : '';
+  const at = scale.indexOf(max);
+  if (at >= 0) efforts = efforts.slice(0, at + 1);
+  return efforts;
+}
 export const protocolBase = api => `${origin}/${api === 'gemini' ? 'v1beta' : 'v1'}`;
 export const protocolNpm = api => api === 'anthropic' ? '@ai-sdk/anthropic'
   : api === 'gemini' ? '@ai-sdk/google'

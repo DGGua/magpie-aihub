@@ -177,6 +177,22 @@ export function normalizeHall(data) {
   }));
 }
 
+const EFFORT_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+// AIHub group policy: a ceiling on explicit reasoning effort (empty means
+// "follow the request") plus optional per-model rewrites. They are metadata,
+// never a promise that every model in the group reasons; the router combines
+// them with the model family.
+const reasoningPolicy = group => {
+  const rawMax = typeof group.max_reasoning_effort === 'string'
+    ? group.max_reasoning_effort.trim().toLowerCase() : '';
+  const max = rawMax === 'extrahigh' ? 'xhigh' : rawMax;
+  return {
+    ...(EFFORT_LEVELS.has(max) ? { max } : {}),
+    mappings: Array.isArray(group.reasoning_effort_mappings)
+      ? group.reasoning_effort_mappings.filter(row => row && typeof row === 'object').slice(0, 200) : [],
+  };
+};
+
 export function groupInventory(group, rates, hall) {
   const id = Number(group.id);
   if (!Number.isSafeInteger(id) || id < 1 || !validPlatform(group.platform)) return undefined;
@@ -188,7 +204,7 @@ export function groupInventory(group, rates, hall) {
   const routeEligible = group.status === 'active' && Boolean(h?.visible) && !h.blocked
     && (!h.platform || h.platform === group.platform) && multiplier !== undefined && multiplier >= 0;
   return { ...h, platform: group.platform, name: h?.name ?? group.name, groupId: id, multiplier,
-    models: modelRestriction(group.models_list_config), routeEligible };
+    models: modelRestriction(group.models_list_config), reasoning: reasoningPolicy(group), routeEligible };
 }
 
 export function groupCandidate(group, rates, hall) {

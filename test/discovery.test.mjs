@@ -201,3 +201,13 @@ test('manual discovery retains configured/imported key behavior without any mana
   assert.deepEqual(await new Router(account, settings()).discover(), ['discovered', 'explicit']);
   assert.deepEqual(calls, [`${BASE}/models`]);
 });
+
+test('a managed group reasoning policy caps the variants advertised to Magpie', async () => {
+  const { router } = fixture({
+    groups: [group(1, { max_reasoning_effort: 'high', reasoning_effort_mappings: [{ from: 'max', to: 'high', match_type: 'exact', model: 'gpt-5.6' }] })],
+    providers: [hall(1, ['gpt-5.6', 'gpt-4o'])],
+  });
+  assert.deepEqual(await router.discover(), ['gpt-4o', 'gpt-5.6']);
+  assert.deepEqual(router.modelInfo('gpt-5.6'), { reasoning: true, variants: { high: {}, low: {}, medium: {}, minimal: {} } });
+  assert.deepEqual(router.modelInfo('gpt-4o'), { reasoning: false, variants: {} });
+});

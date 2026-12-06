@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ORIGIN } from './config.mjs';
 import { EndpointPool } from './endpoints.mjs';
-import { PLATFORMS, validPlatform, publicModelId, modelDescriptor, bareModelId, splitModelId } from './platforms.mjs';
+import { PLATFORMS, validPlatform, publicModelId, modelDescriptor, bareModelId, splitModelId, reasoningEfforts } from './platforms.mjs';
 import { keyFailure } from './errors.mjs';
 import { proxyFor } from './proxy.mjs';
 import { geminiPath, geminiStream, fromGeminiResponse, toGeminiRequest } from './gemini.mjs';
@@ -65,11 +65,28 @@ export class Router {
     // Platforms seen in a catalogue response. With autoPlatforms on they join the
     // enabled set for this process, so a new AIHub platform needs no settings edit.
     this.discoveredPlatforms = new Set();
+    // public model id -> Set of reasoning efforts the upstream group(s) support.
+    this.reasoningByModel = new Map();
   }
   get platforms() {
     const out = [...this.o.platforms];
     for (const platform of [...this.discoveredPlatforms].sort()) if (!out.includes(platform)) out.push(platform);
     return out;
+  }
+  recordReasoning(id, platform, modelId, policy, target = this.reasoningByModel) {
+    const efforts = reasoningEfforts(platform ?? 'openai', modelId ?? bareModelId(id), policy);
+    if (!efforts.length) return;
+    const current = target.get(id) ?? new Set();
+    for (const effort of efforts) current.add(effort);
+    target.set(id, current);
+  }
+  modelInfo(id) {
+    const efforts = this.reasoningByModel.get(id);
+    if (!efforts?.size) return { reasoning: false, variants: {} };
+    return {
+      reasoning: true,
+      variants: Object.fromEntries([...efforts].sort().map(effort => [effort, {}])),
+    };
   }
   notePlatforms(rows) {
     if (!this.o.autoPlatforms || !Array.isArray(rows)) return;
@@ -330,6 +347,19 @@ export class Router {
       if (typeof supplied !== 'string' || !supplied) throw new Error();
       const descriptor = modelDescriptor({ id: supplied, ...(hint ? { platform: hint } : native ? { platform: 'gemini' } : messages ? { platform: 'anthropic' } : {}), api: native ? 'gemini' : messages ? 'anthropic' : url.pathname === '/v1/chat/completions' ? 'chat' : 'responses' });
       platform = descriptor.platform; model = descriptor.modelId;
+      // Magpie names the selected reasoning variant in a host-only header. Put
+      // it on the wire in the shape each upstream protocol expects; a model that
+      // does not advertise that variant is left untouched rather than guessed at.
+      const effort = (request.headers.get('x-magpie-effort') ?? '').trim().toLowerCase();
+      if (effort && !native) {
+        const declared = this.reasoningByModel.get(publicModelId(platform, model));
+        const allowed = declared ? declared.has(effort) : reasoningEfforts(platform, model).includes(effort);
+        if (allowed) {
+          if (messages) body.output_config = { ...(body.output_config && typeof body.output_config === 'object' ? body.output_config : {}), effort };
+          else if (url.pathname === '/v1/chat/completions') body.reasoning_effort = effort;
+          else body.reasoning = { ...(body.reasoning && typeof body.reasoning === 'object' ? body.reasoning : {}), effort };
+        }
+      }
       if (this.o.autoPlatforms && validPlatform(platform) && !PLATFORMS.includes(platform)) this.discoveredPlatforms.add(platform);
       bareModel = !native && splitModelId(supplied)[0] === undefined && (!hint || this.o.bareModelIds);
       if (!validPlatform(platform) || !this.platforms.includes(platform) || (native && body.model !== undefined && body.model !== model)) throw new Error();
@@ -739,14 +769,22 @@ export class Router {
     // their existing key-backed discovery behavior and need no management login.
     signal?.throwIfAborted();
     const ids = new Set();
+    // Build the next reasoning map beside the id set, then swap it in only
+    // after discovery succeeds. A failed refresh keeps the last good contract.
+    const reasoning = new Map();
     if (this.account.data.mode !== 'managed') {
       this.notePlatforms(this.account.data.keys);
       for (const key of this.account.data.keys.slice(0, this.o.maxKeysPerAccount)) {
         const platform = key.platform ?? 'openai';
         if (!this.platforms.includes(platform)) continue;
-        for (const id of await this.account.modelIds(key, this.o, signal)) ids.add(publicModelId(platform, id));
+        for (const id of await this.account.modelIds(key, this.o, signal)) {
+          const publicId = publicModelId(platform, id);
+          ids.add(publicId);
+          this.recordReasoning(publicId, platform, id, null, reasoning);
+        }
       }
       this.noteDiscovery(ids);
+      this.reasoningByModel = reasoning;
       return [...ids].sort();
     }
     this.prune();
@@ -763,7 +801,12 @@ export class Router {
       const advertised = candidate.advertisedModels?.length ? candidate.advertisedModels : candidate.models;
       if (advertised !== undefined) {
         evidence = true;
-        for (const id of advertised) if (this.eligible(candidate, id, candidate.platform ?? 'openai', { requirePrice: false })) ids.add(publicModelId(candidate.platform ?? 'openai', id));
+        for (const id of advertised) {
+          if (!this.eligible(candidate, id, candidate.platform ?? 'openai', { requirePrice: false })) continue;
+          const publicId = publicModelId(candidate.platform ?? 'openai', id);
+          ids.add(publicId);
+          this.recordReasoning(publicId, candidate.platform ?? 'openai', id, candidate.reasoning, reasoning);
+        }
       }
     }
     // Only dedicated keys already stored for still-permitted catalogue groups
@@ -774,7 +817,12 @@ export class Router {
       try {
         const models = await this.account.modelIds(key, this.o, signal);
         evidence = true;
-        for (const id of models) if (this.eligible(candidate, id, candidate.platform ?? 'openai', { requirePrice: false })) ids.add(publicModelId(candidate.platform ?? 'openai', id));
+        for (const id of models) {
+          if (!this.eligible(candidate, id, candidate.platform ?? 'openai', { requirePrice: false })) continue;
+          const publicId = publicModelId(candidate.platform ?? 'openai', id);
+          ids.add(publicId);
+          this.recordReasoning(publicId, candidate.platform ?? 'openai', id, candidate.reasoning, reasoning);
+        }
       } catch {
         signal?.throwIfAborted();
         // Valid catalogue advertisements remain useful if a dedicated key expired.
@@ -782,6 +830,7 @@ export class Router {
     }
     if (!evidence) throw new Error('AIHub model discovery has no supported model IDs in the eligible catalogue or readable dedicated keys; configure explicit model IDs or check catalogue access.');
     this.noteDiscovery(ids);
+    this.reasoningByModel = reasoning;
     return [...ids].sort();
   }
 }
