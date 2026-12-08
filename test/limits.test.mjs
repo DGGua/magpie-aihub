@@ -46,8 +46,8 @@ test('defaultLimits guesses the 2026 generations', () => {
   assert.deepEqual(defaultLimits('openai', 'gpt-5.2-codex'), { context: 400_000, output: 128_000 });
   assert.deepEqual(defaultLimits('openai', 'gpt-oss-120b'), { context: 131_072, output: 65_536 });
   // DeepSeek V4 / Flash: 1M window, 384k answer cap.
-  assert.deepEqual(defaultLimits('deepseek', 'deepseek-v4-pro'), { context: 1_048_576, output: 384_000 });
-  assert.deepEqual(defaultLimits('deepseek', 'deepseek-flash'), { context: 1_048_576, output: 384_000 });
+  assert.deepEqual(defaultLimits('deepseek', 'deepseek-v4-pro'), { context: 1_048_576, output: 393_216 });
+  assert.deepEqual(defaultLimits('deepseek', 'deepseek-flash'), { context: 1_048_576, output: 393_216 });
   assert.deepEqual(defaultLimits('deepseek', 'deepseek-r1-0528'), { context: 163_840, output: 32_768 });
   // GLM 5.2+ at 1M (bigmodel.cn), 4.6/4.7 at 200k.
   assert.deepEqual(defaultLimits('zhipu', 'glm-5.4'), { context: 1_000_000, output: 131_072 });
@@ -56,16 +56,18 @@ test('defaultLimits guesses the 2026 generations', () => {
   assert.deepEqual(defaultLimits('zhipu', 'glm-5-turbo'), { context: 202_752, output: 131_072 });
   assert.deepEqual(defaultLimits('zhipu', 'glm-4.7-flash'), { context: 202_752, output: 16_384 });
   assert.deepEqual(defaultLimits('zhipu', 'glm-4.5-air'), { context: 131_072, output: 98_304 });
-  // Kimi K3 at 1M; K2.5/thinking at 256k.
-  assert.deepEqual(defaultLimits('kimi', 'kimi-k3'), { context: 1_000_000, output: 262_144 });
-  assert.deepEqual(defaultLimits('kimi', 'kimi-k3.1-pro-highspeed'), { context: 1_000_000, output: 262_144 });
+  // Kimi K3 at 1M window and answer cap; K2.5/thinking at 256k.
+  assert.deepEqual(defaultLimits('kimi', 'kimi-k3'), { context: 1_048_576, output: 1_048_576 });
+  assert.deepEqual(defaultLimits('kimi', 'kimi-k3.1-pro-highspeed'), { context: 1_048_576, output: 1_048_576 });
   assert.deepEqual(defaultLimits('kimi', 'kimi-k2-thinking'), { context: 262_144, output: 262_144 });
   assert.deepEqual(defaultLimits('kimi', 'kimi-k2.5'), { context: 262_144, output: 262_144 });
-  // Grok 4.6/4.7 share the 512k window; 4.1/4-fast go long.
-  assert.deepEqual(defaultLimits('grok', 'grok-4.7'), { context: 524_288, output: 131_072 });
-  assert.deepEqual(defaultLimits('grok', 'grok-4.6'), { context: 524_288, output: 131_072 });
+  assert.deepEqual(defaultLimits('kimi', 'kimi-k2.7-code'), { context: 262_144, output: 262_144 });
+  // Grok 4.5+ share the 500k window; 4.3 keeps 1M; 4.1/4-fast go long.
+  assert.deepEqual(defaultLimits('grok', 'grok-4.7'), { context: 500_000, output: 500_000 });
+  assert.deepEqual(defaultLimits('grok', 'grok-4.6'), { context: 500_000, output: 500_000 });
+  assert.deepEqual(defaultLimits('grok', 'grok-4.5'), { context: 500_000, output: 500_000 });
   assert.deepEqual(defaultLimits('grok', 'grok-4.1-fast'), { context: 2_000_000, output: 30_000 });
-  assert.deepEqual(defaultLimits('grok', 'grok-4.3'), { context: 1_000_000, output: 32_768 });
+  assert.deepEqual(defaultLimits('grok', 'grok-4.3'), { context: 1_000_000, output: 30_000 });
   assert.deepEqual(defaultLimits('grok', 'grok-code-fast-1'), { context: 256_000, output: 10_000 });
   // Gemini 3 and Gemma.
   assert.deepEqual(defaultLimits('gemini', 'gemini-3-pro-preview'), { context: 1_048_576, output: 65_536 });
