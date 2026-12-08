@@ -81,7 +81,7 @@ const RULES = {
   claude: CLAUDE_RULES,
   deepseek: [
     // V4 and Flash (the current API models): 1M window, 384k answer cap.
-    [/^deepseek-(?:v4|flash)/, { context: 1_048_576, output: 384_000 }],
+    [/^deepseek-(?:v4|flash)/, { context: 1_048_576, output: 393_216 }],
     [/^deepseek-v3\.2-speciale/, { context: 163_840, output: 163_840 }],
     [/^deepseek-(?:chat-)?v3\.1/, { context: 163_840, output: 32_768 }],
     // v3.2 and the chat/reasoner aliases share the 128k window, 64k answers.
@@ -104,10 +104,10 @@ const RULES = {
     [/^glm-4/, { context: 128_000, output: 4_096 }],
   ],
   kimi: [
-    // K3 (Sept 2026): 1M window.
-    [/^kimi-k3/, { context: 1_000_000, output: 262_144 }],
-    // K2.5 / K2.6 / K2-thinking / K2-0905: 256k window and answer cap.
-    [/^kimi-k2(?:[.-](?:thinking|0905)|\.[56])/, { context: 262_144, output: 262_144 }],
+    // K3 (Sept 2026): 1M window and answer cap.
+    [/^kimi-k3/, { context: 1_048_576, output: 1_048_576 }],
+    // K2.5 / K2.6 / K2.7 / K2-thinking / K2-0905: 256k window and answer cap.
+    [/^kimi-k2(?:[.-](?:thinking|0905)|\.[5-9])/, { context: 262_144, output: 262_144 }],
     // K2 base: 128k window.
     [/^kimi-k2/, { context: 131_072, output: 32_768 }],
     [/^kimi-latest/, { context: 128_000, output: 4_096 }],
@@ -119,11 +119,12 @@ const RULES = {
     [/^grok-code-fast/, { context: 256_000, output: 10_000 }],
     // 4.20 is the 2M long-context line.
     [/^grok-4\.20/, { context: 2_000_000, output: 32_768 }],
-    // 4.6 / 4.7: 512k window shared between input and output.
-    [/^grok-4[.-][67]/, { context: 524_288, output: 131_072 }],
     [/^grok-4\.1/, { context: 2_000_000, output: 30_000 }],
     [/^grok-4-fast/, { context: 2_000_000, output: 30_000 }],
-    [/^grok-4\.[3-9]/, { context: 1_000_000, output: 32_768 }],
+    // 4.3 kept the 1M window.
+    [/^grok-4\.3/, { context: 1_000_000, output: 30_000 }],
+    // 4.5+ (incl. 4.6 / 4.7): 500k window shared between input and output.
+    [/^grok-4[.-][4-9]/, { context: 500_000, output: 500_000 }],
     [/^grok-4/, { context: 256_000, output: 32_768 }],
     [/^grok-3-mini/, { context: 131_072, output: 8_192 }],
     [/^grok-3/, { context: 131_072, output: 32_768 }],
@@ -147,16 +148,25 @@ const RULES = {
 };
 
 /**
- * Guess `{ context, output }` for one model. Unknown platform or family falls
- * back to the plugin-wide placeholder. Explicit options always take priority,
+ * The table's own answer for one model: `{ context, output }` when a rule
+ * matched, `undefined` when the family is unknown (the caller may then try
+ * models.dev before falling back). Explicit options always take priority,
  * so this is only the value used when nothing was configured.
  */
-export function defaultLimits(platform, modelId) {
+export function tableLimits(platform, modelId) {
   const id = String(modelId ?? '').toLowerCase();
   for (const [pattern, limits] of RULES[platform] ?? []) {
     if (pattern.test(id)) return { ...limits };
   }
-  return { ...(PLATFORM_DEFAULTS[platform] ?? FALLBACK) };
+  return undefined;
+}
+
+/**
+ * Guess `{ context, output }` for one model. Unknown platform or family falls
+ * back to the platform default, then the plugin-wide placeholder.
+ */
+export function defaultLimits(platform, modelId) {
+  return tableLimits(platform, modelId) ?? { ...(PLATFORM_DEFAULTS[platform] ?? FALLBACK) };
 }
 
 export const FALLBACK_LIMITS = { ...FALLBACK };
